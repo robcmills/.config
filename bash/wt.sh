@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# wt: git worktrees under ~/src/<repo-basename>-<name>, each with a tmux
+# wt: git worktrees under ~/src/work/<repo-basename>-<name>, each with a tmux
 # window running Neovim and Claude Code memory shared with the main repo.
+#
+# Why ~/src/work: the company Sophos policy excludes */work/* from on-access
+# scanning, and ~/src keeps Neovim language servers enabled. Worktrees made
+# before 2026-11-16 sit at ~/src/<repo-basename>-<name>; ls, switch and rm
+# still find them there.
 #
 # Named arguments only. `repo=` defaults to the main repo of the current
 # directory. Per-repo behavior lives in wt-hooks.sh next to this script.
@@ -22,7 +27,8 @@ Usage:
   wt -i                               # same as: wt ls -i
 
 repo= defaults to the main repo of the current directory.
-Worktrees land at ~/src/<repo-basename>-<name>.
+Worktrees land at ~/src/work/<repo-basename>-<name>. Older ones at
+~/src/<repo-basename>-<name> are still listed, switched to and removed.
 focus= selects the new tmux window. Defaults to true at an interactive
 terminal and false otherwise, so agents never pull the user off their window.
 EOF
@@ -95,8 +101,22 @@ resolve_repo() {
   BASENAME="$(basename "$REPO")"
 }
 
+WT_ROOT="$HOME/src/work"
+LEGACY_ROOT="$HOME/src"
+
+# Where `wt new` creates a worktree.
 worktree_path() {
-  echo "$HOME/src/${BASENAME}-$1"
+  echo "$WT_ROOT/${BASENAME}-$1"
+}
+
+# Where an existing worktree lives: the current root, else the legacy one.
+existing_worktree_path() {
+  local legacy="$LEGACY_ROOT/${BASENAME}-$1"
+  if [ ! -d "$(worktree_path "$1")" ] && [ -d "$legacy" ]; then
+    echo "$legacy"
+  else
+    worktree_path "$1"
+  fi
 }
 
 # Claude Code keys project dirs by replacing every non-alphanumeric character
@@ -106,11 +126,15 @@ claude_project_dir() {
 }
 
 list_worktree_names() {
-  local prefix="$HOME/src/${BASENAME}-"
+  local prefix="$WT_ROOT/${BASENAME}-"
+  local legacy="$LEGACY_ROOT/${BASENAME}-"
   git -C "$REPO" worktree list --porcelain \
     | sed -n 's/^worktree //p' \
     | while read -r path; do
-        case "$path" in "$prefix"*) echo "${path#"$prefix"}" ;; esac
+        case "$path" in
+          "$prefix"*) echo "${path#"$prefix"}" ;;
+          "$legacy"*) echo "${path#"$legacy"}" ;;
+        esac
       done
 }
 
@@ -119,7 +143,7 @@ list_worktree_names() {
 switch_to_worktree() {
   local name="$1"
   local worktree
-  worktree="$(worktree_path "$name")"
+  worktree="$(existing_worktree_path "$name")"
 
   if tmux select-window -t "=$name" 2>/dev/null; then
     return 0
@@ -141,7 +165,7 @@ switch_to_worktree() {
 remove_worktree() {
   local name="$1"
   local worktree
-  worktree="$(worktree_path "$name")"
+  worktree="$(existing_worktree_path "$name")"
   echo "Removing $name..."
   tmux kill-window -t "=$name" 2>/dev/null || true
 
@@ -150,7 +174,9 @@ remove_worktree() {
   # cost is unlinking node_modules; doing it in the background returns
   # control to the user in well under a second.
   if [ -d "$worktree" ]; then
-    local trash="$HOME/src/.wt-trash-${BASENAME}-${name}-$$"
+    # Trash sits beside the worktree, so the rename stays on one filesystem.
+    local trash
+    trash="$(dirname "$worktree")/.wt-trash-${BASENAME}-${name}-$$"
     mv "$worktree" "$trash"
     ( nohup rm -rf "$trash" >/dev/null 2>&1 & )
   fi
@@ -164,7 +190,7 @@ remove_worktree() {
 # a dir as orphaned when no rm is working on it, and relaunch the delete.
 reap_orphaned_trash() {
   local dir
-  for dir in "$HOME"/src/.wt-trash-*; do
+  for dir in "$WT_ROOT"/.wt-trash-* "$LEGACY_ROOT"/.wt-trash-*; do
     [ -d "$dir" ] || continue
     if pgrep -f "rm -rf $dir" >/dev/null 2>&1; then
       continue
@@ -203,6 +229,7 @@ cmd_new() {
     dir="$worktree"
   fi
 
+  mkdir -p "$WT_ROOT"
   git -C "$REPO" worktree add "$worktree" >&2
 
   wt_hook_post_new "$BASENAME" "$REPO" "$worktree"
