@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   emptyInventoryWarningNotification,
+  emptyPickerNotification,
   focusAndSwitch,
   notifyTmux,
   switchTmux,
@@ -64,6 +65,13 @@ test("empty inventory warnings include the diagnostic command", () => {
   expect(emptyInventoryWarningNotification(3)).toBe(
     "agents: no switchable agents · 3 warnings · run 'agents doctor'",
   );
+});
+
+test("an empty picker names the state it filtered on, else why nothing is running", () => {
+  expect(emptyPickerNotification(4, 0, "waiting")).toBe("agents: no waiting agents");
+  expect(emptyPickerNotification(0, 0, "waiting")).toBe("agents: no running cc.nvim agents");
+  expect(emptyPickerNotification(0, 2)).toBe(emptyInventoryWarningNotification(2));
+  expect(emptyPickerNotification(0, 0)).toBe("agents: no running cc.nvim agents");
 });
 
 test("focus happens before tmux and partial success is explicit", async () => {

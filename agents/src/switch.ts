@@ -1,6 +1,6 @@
 import { focusCcInstance } from "./cc-rpc.ts";
 import { runCommand } from "./command.ts";
-import type { Agent, CommandRunner } from "./types.ts";
+import type { Agent, AgentState, CommandRunner } from "./types.ts";
 
 function targetDescription(agent: Agent): string {
   return `session=${agent.tmuxSessionId ?? "?"} window=${agent.tmuxWindowId ?? "?"} pane=${agent.tmuxPaneId ?? "?"}`;
@@ -49,6 +49,13 @@ export async function notifyTmux(
 export function emptyInventoryWarningNotification(warningCount: number): string {
   const noun = warningCount === 1 ? "warning" : "warnings";
   return `agents: no switchable agents · ${warningCount} ${noun} · run 'agents doctor'`;
+}
+
+/** Why `agents -i` has nothing to list: no agents at all, or none in `state`. */
+export function emptyPickerNotification(agentCount: number, warningCount: number, state?: AgentState): string {
+  if (agentCount > 0 && state !== undefined) return `agents: no ${state} agents`;
+  if (warningCount > 0) return emptyInventoryWarningNotification(warningCount);
+  return "agents: no running cc.nvim agents";
 }
 
 export async function focusAndSwitch(

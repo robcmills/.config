@@ -6,16 +6,20 @@ import {
 } from "./control.ts";
 import { formatTsv } from "./format.ts";
 import { buildInventory, reconcileOnly } from "./inventory.ts";
-import { formatPickerLines, openPickerSession, pickAgent, PICKER_ROWS_FLAG, resolvePicked } from "./picker.ts";
+import {
+  filterByState, formatPickerLines, openPickerSession, parseStateFilter, pickAgent, PICKER_ROWS_FLAG, resolvePicked,
+} from "./picker.ts";
 import { validateConfig } from "./sort.ts";
-import { emptyInventoryWarningNotification, focusAndSwitch, notifyTmux } from "./switch.ts";
-import type { InventoryResult } from "./types.ts";
+import { emptyPickerNotification, focusAndSwitch, notifyTmux } from "./switch.ts";
+import type { Agent, AgentState, InventoryResult } from "./types.ts";
 
 const HELP = `Usage:
   agents                 Print live agents as stable TSV
   agents --json          Print live agents as JSON
-  agents -i              Pick and switch to a live agent. Rows update when an
-                         agent changes state; ctrl-r reloads by hand
+  agents -i [state=<s>]  Pick and switch to a live agent. Rows update when an
+                         agent changes state; ctrl-r reloads by hand.
+                         state= lists only agents in that state (e.g.
+                         waiting); one that leaves it drops out
   agents -i --pause-on-error
                          Keep an interactive popup open on fatal errors
   agents switch <key>    Switch directly to one live agent
@@ -140,39 +144,12 @@ async function run(args: string[]): Promise<number> {
     return 0;
   }
   // Internal: the picker's manual (ctrl-r) fzf reload.
-  if (args.length === 1 && args[0] === PICKER_ROWS_FLAG) {
-    process.stdout.write(formatPickerLines((await inventory(false)).agents));
+  if (args[0] === PICKER_ROWS_FLAG) {
+    const state = parseStateFilter(args.slice(1));
+    process.stdout.write(formatPickerLines(filterByState((await inventory(false)).agents, state)));
     return 0;
   }
-  if (args.length === 1 && args[0] === "-i") {
-    const agentsNow = async () => (await inventory(false)).agents;
-    // Listen before the first inventory, so a change during it is not lost.
-    const session = openPickerSession({ inventory: agentsNow });
-    let result: InventoryResult;
-    let key: string | null;
-    try {
-      result = await inventory(false);
-      if (result.agents.length === 0) {
-        if (result.warnings.length > 0) {
-          await notifyTmux(emptyInventoryWarningNotification(result.warnings.length));
-        } else {
-          await notifyTmux("agents: no running cc.nvim agents");
-        }
-        return 0;
-      }
-      key = await pickAgent(result.agents, result.warnings.length, session);
-    } finally {
-      // Before switching, which itself changes agent states.
-      session.close();
-    }
-    if (key === null) return 0;
-    const agent = await resolvePicked(key, [session.latest(), result.agents], agentsNow);
-    if (!agent) throw new Error(`the picked agent is gone: ${key}`);
-    // focus_instance verifies that the selected agent still exists, so a
-    // second full inventory would only duplicate discovery and RPC work.
-    await focusAndSwitch(agent);
-    return 0;
-  }
+  if (args[0] === "-i") return runPicker(parseStateFilter(args.slice(1)));
   if (args[0] === "switch") {
     const parsed = parseNamedArgs(args.slice(1), { keys: ["key"], allowPositional: true });
     const key = parsed.values.get("key") ?? parsed.positional[0];
@@ -198,6 +175,34 @@ async function run(args: string[]): Promise<number> {
   if (args[0] === "detach") return runDetach(args.slice(1));
   stderr("invalid arguments\n" + HELP);
   return 2;
+}
+
+/** `agents -i [state=<s>]`: pick and switch; a state keeps only its agents. */
+async function runPicker(state: AgentState | undefined): Promise<number> {
+  const agentsNow = async () => filterByState((await inventory(false)).agents, state);
+  // Listen before the first inventory, so a change during it is not lost.
+  const session = openPickerSession({ inventory: agentsNow });
+  let shown: Agent[];
+  let key: string | null;
+  try {
+    const result = await inventory(false);
+    shown = filterByState(result.agents, state);
+    if (shown.length === 0) {
+      await notifyTmux(emptyPickerNotification(result.agents.length, result.warnings.length, state));
+      return 0;
+    }
+    key = await pickAgent(shown, result.warnings.length, session, state);
+  } finally {
+    // Before switching, which itself changes agent states.
+    session.close();
+  }
+  if (key === null) return 0;
+  const agent = await resolvePicked(key, [session.latest(), shown], agentsNow);
+  if (!agent) throw new Error(`the picked agent is gone: ${key}`);
+  // focus_instance verifies that the selected agent still exists, so a
+  // second full inventory would only duplicate discovery and RPC work.
+  await focusAndSwitch(agent);
+  return 0;
 }
 
 function validKey(key: string): boolean {

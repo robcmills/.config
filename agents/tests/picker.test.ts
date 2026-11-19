@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runCommand } from "../src/command.ts";
 import {
-  createCoalescer, openPickerSession, pickerArgs, pickerDir, pruneStalePickers, resolvePicked,
+  createCoalescer, filterByState, openPickerSession, parseStateFilter, pickerArgs, pickerDir, pruneStalePickers,
+  resolvePicked,
 } from "../src/picker.ts";
 import type { PickerSession } from "../src/picker.ts";
 import { agent } from "./fixtures.ts";
@@ -162,6 +163,45 @@ test("fzf args: no timer, a ctrl-r refresh, and a listen socket plus ready probe
   expect(args).toContain("--listen=/d/1.fzf.sock");
   expect(args).toContain("--bind=start:execute-silent(printf ready | nc -U '/d/1.sock' >/dev/null 2>&1)");
   expect(pickerArgs(0, undefined, "/bin/agents").some((arg) => arg.startsWith("--listen"))).toBe(false);
+});
+
+test("state= parses to a known state, and rejects unknown states and stray args", () => {
+  expect(parseStateFilter([])).toBeUndefined();
+  expect(parseStateFilter(["state=waiting"])).toBe("waiting");
+  expect(() => parseStateFilter(["state=bored"])).toThrow("invalid state 'bored'");
+  expect(() => parseStateFilter(["--json"])).toThrow("unexpected argument '--json'");
+  expect(() => parseStateFilter(["state=waiting", "state=ready"])).toThrow("duplicate argument");
+});
+
+test("a state filter keeps only agents in that state; none keeps all", () => {
+  const agents = [agent({ key: "1:1", state: "waiting" }), agent({ key: "2:2", state: "working" })];
+  expect(filterByState(agents, "waiting").map((a) => a.key)).toEqual(["1:1"]);
+  expect(filterByState(agents, undefined)).toBe(agents);
+});
+
+test("fzf args with a state: ctrl-r reloads the same filter and the prompt names it", () => {
+  const args = pickerArgs(0, undefined, "/bin/agents", "waiting");
+  expect(args).toContain("--bind=ctrl-r:reload-sync('/bin/agents' --picker-rows state=waiting)");
+  expect(args).toContain("--prompt=Select waiting agent: ");
+  expect(pickerArgs(0, undefined, "/bin/agents")).toContain("--prompt=Select agent: ");
+});
+
+test("a filtered session's live refresh drops agents that leave the state", async () => {
+  const dir = tempDir();
+  let states: ("waiting" | "working")[] = ["waiting", "waiting"];
+  const all = async () => states.map((state, i) => agent({ key: `${i + 1}:1`, name: `a${i + 1}`, state }));
+  const { s, posts } = session(dir, async () => filterByState(await all(), "waiting"));
+  await poke(s.socketPath, "ready");
+  await poke(s.socketPath);
+  await until(() => posts.length === 1, "the first push");
+  await s.coalescer.settled();
+  expect(s.latest()?.map((a) => a.key)).toEqual(["1:1", "2:1"]);
+  states = ["working", "waiting"];
+  await poke(s.socketPath);
+  await until(() => posts.length === 2, "the second push");
+  await s.coalescer.settled();
+  expect(s.latest()?.map((a) => a.key)).toEqual(["2:1"]);
+  expect(readFileSync(s.rowsPath, "utf8")).not.toContain("a1");
 });
 
 test("a picked key resolves from the latest rows, then the opening rows, then a fresh inventory", async () => {

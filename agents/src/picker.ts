@@ -1,8 +1,10 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseNamedArgs } from "./args.ts";
 import { isProcessAlive } from "./discover-neovim.ts";
 import { formatPickerTable } from "./format.ts";
-import type { Agent } from "./types.ts";
+import { AGENT_STATES } from "./types.ts";
+import type { Agent, AgentState } from "./types.ts";
 
 export const PICKER_ROWS_FLAG = "--picker-rows";
 export const REFRESH_KEY = "ctrl-r";
@@ -18,12 +20,27 @@ export function formatPickerLines(agents: Agent[]): string {
   return [header, ...rows].join("\n") + "\n";
 }
 
+/** The `state=<s>` filter of `agents -i` and its rows reload, if given. */
+export function parseStateFilter(args: string[]): AgentState | undefined {
+  const value = parseNamedArgs(args, { keys: ["state"] }).values.get("state");
+  if (value === undefined) return undefined;
+  if (!(AGENT_STATES as readonly string[]).includes(value)) {
+    throw new Error(`invalid state '${value}'; expected one of: ${AGENT_STATES.join(", ")}`);
+  }
+  return value as AgentState;
+}
+
+export function filterByState(agents: Agent[], state: AgentState | undefined): Agent[] {
+  return state === undefined ? agents : agents.filter((agent) => agent.state === state);
+}
+
 /**
  * Manual repair for changes no event reports (a SIGKILLed Neovim, tmux window
  * changes). reload-sync keeps the old list until the new one is ready.
  */
-export function pickerRefreshBinding(bin = AGENTS_BIN): string {
-  return `${REFRESH_KEY}:reload-sync(${shellQuote(bin)} ${PICKER_ROWS_FLAG})`;
+export function pickerRefreshBinding(bin = AGENTS_BIN, state?: AgentState): string {
+  const filter = state === undefined ? "" : ` state=${state}`;
+  return `${REFRESH_KEY}:reload-sync(${shellQuote(bin)} ${PICKER_ROWS_FLAG}${filter})`;
 }
 
 export function pickerWarningSummary(warningCount: number): string | null {
@@ -188,7 +205,12 @@ export function openPickerSession(options: PickerSessionOptions): PickerSession 
   };
 }
 
-export function pickerArgs(warningCount: number, session?: PickerSession, bin = AGENTS_BIN): string[] {
+export function pickerArgs(
+  warningCount: number,
+  session?: PickerSession,
+  bin = AGENTS_BIN,
+  state?: AgentState,
+): string[] {
   const args = [
     "fzf",
     "--ansi",
@@ -196,11 +218,11 @@ export function pickerArgs(warningCount: number, session?: PickerSession, bin = 
     "--delimiter=\t",
     "--with-nth=1",
     "--id-nth=2",
-    "--prompt=Select agent: ",
+    `--prompt=Select ${state === undefined ? "" : `${state} `}agent: `,
     `--header=${REFRESH_KEY} refresh`,
     "--header-lines=1",
     "--track",
-    `--bind=${pickerRefreshBinding(bin)}`,
+    `--bind=${pickerRefreshBinding(bin, state)}`,
   ];
   if (session) {
     // fzf's server is listening by the time `start` fires.
@@ -221,8 +243,13 @@ export function pickerArgs(warningCount: number, session?: PickerSession, bin = 
 }
 
 /** Returns the picked agent's key, or null when cancelled. */
-export async function pickAgent(agents: Agent[], warningCount = 0, session?: PickerSession): Promise<string | null> {
-  const proc = Bun.spawn(pickerArgs(warningCount, session), { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+export async function pickAgent(
+  agents: Agent[],
+  warningCount = 0,
+  session?: PickerSession,
+  state?: AgentState,
+): Promise<string | null> {
+  const proc = Bun.spawn(pickerArgs(warningCount, session, AGENTS_BIN, state), { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   proc.stdin.write(formatPickerLines(agents));
   proc.stdin.end();
   const [output, errorOutput, exitCode] = await Promise.all([
