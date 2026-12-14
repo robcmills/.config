@@ -15,7 +15,7 @@ import type { CcOpenOptions } from "./cc-rpc.ts";
 import { childRefOf, linkChild, parentRefOf, wouldCycle } from "./delegation.ts";
 import type { LinkDependencies } from "./delegation.ts";
 import { discoverProcessParents } from "./discover-tmux.ts";
-import type { Agent, AgentState, InventoryResult, ParentRef } from "./types.ts";
+import type { Agent, AgentState, InventoryResult, ParentRef, Provider } from "./types.ts";
 
 /** States in which cc.nvim is mid-turn and a new prompt must not be queued. */
 export const BUSY_STATES: readonly AgentState[] = ["working", "waiting", "interrupting"];
@@ -130,12 +130,26 @@ async function parentForNew(
  * Undefined leaves cc.nvim's configured default; `warning` says why when a
  * parent was found but its mode was not.
  */
+/**
+ * The provider cc.nvim will open: the one asked for, else the one a model
+ * name implies (cc.nvim's `infer_from_model`), else Claude. A Gemini or
+ * Codex child never inherits a Claude mode: mapped onto Gemini,
+ * bypassPermissions would start it in yolo.
+ */
+export function openedProvider(options: Pick<CcOpenOptions, "provider" | "model">): Provider {
+  if (options.provider) return options.provider;
+  const model = options.model?.trim().toLowerCase() ?? "";
+  if (/^(gemini-|auto-gemini|google\/gemini-)/.test(model)) return "gemini";
+  if (/^(gpt-|o\d|codex(-|$)|openai\/)/.test(model)) return "codex";
+  return "claude";
+}
+
 export function inheritedPermissionMode(
-  options: Pick<CcOpenOptions, "permission_mode" | "provider">,
+  options: Pick<CcOpenOptions, "permission_mode" | "provider" | "model">,
   parent: Agent | undefined,
 ): { mode?: string; warning?: string } {
   if (options.permission_mode !== undefined) return { mode: options.permission_mode };
-  if (!parent || parent.provider !== "claude" || options.provider === "codex") return {};
+  if (!parent || parent.provider !== "claude" || openedProvider(options) !== "claude") return {};
   if (parent.permissionMode) return { mode: parent.permissionMode };
   return {
     warning: `${parent.key}'s permission mode is unknown (cc.nvim predates permissionMode, or its session has not started); `

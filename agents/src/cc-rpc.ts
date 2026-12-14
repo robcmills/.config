@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { runCommand } from "./command.ts";
-import { AGENT_STATES } from "./types.ts";
+import { AGENT_STATES, PROVIDERS } from "./types.ts";
 import type {
   AgentState, CcInstanceSnapshot, CommandRunner, DelegateChild, ForwarderRecord, ParentRef, PeerHold, Provider,
 } from "./types.ts";
@@ -40,7 +40,7 @@ function isSnapshot(value: unknown): value is RawCcInstanceSnapshot {
   const v = value as Record<string, unknown>;
   return Number.isInteger(v.outputBufnr) && Number.isInteger(v.promptBufnr)
     && nullableString(v.sessionId) && nullableString(v.name)
-    && (v.provider === "claude" || v.provider === "codex")
+    && PROVIDERS.includes(v.provider as Provider)
     && nullableString(v.model) && typeof v.cwd === "string"
     && nullableNumber(v.pid) && AGENT_STATES.includes(v.state as never)
     && nullableNumber(v.turnElapsedMs)

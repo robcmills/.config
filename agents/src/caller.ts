@@ -30,7 +30,7 @@ export function ancestorsOf(self: number, parents: Map<number, number>): number[
 
 /**
  * Agents that may be running this process, nearest first: an agent whose
- * process is an ancestor (codex and claude alike), then one Claude Code named
+ * process is an ancestor (codex, gemini and claude alike), then one Claude Code named
  * in `CLAUDE_PID` or `CLAUDE_CODE_SESSION_ID`. Empty from a plain shell.
  */
 export function findCallers<T extends CallerCandidate>(agents: T[], context: CallerContext): T[] {

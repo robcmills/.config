@@ -11,7 +11,8 @@ import {
 } from "./picker.ts";
 import { validateConfig } from "./sort.ts";
 import { emptyPickerNotification, focusAndSwitch, notifyTmux } from "./switch.ts";
-import type { Agent, AgentState, InventoryResult } from "./types.ts";
+import type { Agent, AgentState, InventoryResult, Provider } from "./types.ts";
+import { PROVIDERS } from "./types.ts";
 
 const HELP = `Usage:
   agents                 Print live agents as stable TSV
@@ -30,7 +31,7 @@ const HELP = `Usage:
   agents --help          Show this help
 
   agents new socket=<path> cwd=<dir> [prompt=<text>|prompt-file=<path>]
-             [model=<m>] [effort=<e>] [name=<n>] [provider=claude|codex]
+             [model=<m>] [effort=<e>] [name=<n>] [provider=claude|codex|gemini]
              [focus=true|false] [from=auto|none|<key>] [permission-mode=<m>]
                          Open a cc.nvim instance in that Neovim; prints its key.
                          from= picks its parent: auto (default) links it to the
@@ -238,8 +239,8 @@ async function runNew(args: string[]): Promise<number> {
     keys: ["socket", "cwd", "prompt", "prompt-file", "model", "effort", "name", "provider", "focus", "from", "permission-mode"],
   });
   const provider = parsed.values.get("provider");
-  if (provider !== undefined && provider !== "claude" && provider !== "codex") {
-    stderr(`invalid provider '${provider}'; expected claude or codex`);
+  if (provider !== undefined && !PROVIDERS.includes(provider as Provider)) {
+    stderr(`invalid provider '${provider}'; expected ${PROVIDERS.join(", ")}`);
     return 2;
   }
   const permissionMode = parsed.values.get("permission-mode");
@@ -254,7 +255,7 @@ async function runNew(args: string[]): Promise<number> {
     model: parsed.values.get("model"),
     effort: parsed.values.get("effort"),
     name: parsed.values.get("name"),
-    provider,
+    provider: provider as Provider | undefined,
     focus: parseBoolean(parsed.values.get("focus"), "focus"),
     from: parseFrom(parsed.values.get("from")),
     permission_mode: permissionMode,

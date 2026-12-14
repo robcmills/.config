@@ -11,7 +11,9 @@ export const AGENT_STATES = [
 ] as const;
 
 export type AgentState = (typeof AGENT_STATES)[number];
-export type Provider = "claude" | "codex";
+export type Provider = "claude" | "codex" | "gemini";
+
+export const PROVIDERS: readonly Provider[] = ["claude", "codex", "gemini"];
 
 export interface CcInstanceSnapshot {
   outputBufnr: number;
