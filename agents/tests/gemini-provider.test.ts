@@ -18,6 +18,7 @@ test("openedProvider follows provider=, then the model name", () => {
   expect(openedProvider({ model: "gemini-4-neon" })).toBe("gemini");
   expect(openedProvider({ model: "gpt-6" })).toBe("codex");
   expect(openedProvider({ model: "opus" })).toBe("claude");
+  expect(openedProvider({ provider: "claude", model: "gemini-4-neon" })).toBe("gemini");
   expect(openedProvider({})).toBe("claude");
 });
 

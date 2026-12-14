@@ -131,17 +131,17 @@ async function parentForNew(
  * parent was found but its mode was not.
  */
 /**
- * The provider cc.nvim will open: the one asked for, else the one a model
- * name implies (cc.nvim's `infer_from_model`), else Claude. A Gemini or
+ * The provider cc.nvim will open: the one a model name implies (cc.nvim's
+ * `infer_from_model`, which wins over provider= there too), else the one
+ * asked for, else Claude. A Gemini or
  * Codex child never inherits a Claude mode: mapped onto Gemini,
  * bypassPermissions would start it in yolo.
  */
 export function openedProvider(options: Pick<CcOpenOptions, "provider" | "model">): Provider {
-  if (options.provider) return options.provider;
   const model = options.model?.trim().toLowerCase() ?? "";
   if (/^(gemini-|auto-gemini|google\/gemini-)/.test(model)) return "gemini";
   if (/^(gpt-|o\d|codex(-|$)|openai\/)/.test(model)) return "codex";
-  return "claude";
+  return options.provider ?? "claude";
 }
 
 export function inheritedPermissionMode(
